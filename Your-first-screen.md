@@ -42,15 +42,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
 }
 
+repositories {
+    mavenCentral()
+    google()   // the Compose runtime reaches for androidx, which lives here and not on Central
+}
+
 dependencies {
-    implementation("uk.wildware.composegl:composegl-ui:0.1.0-SNAPSHOT")
+    implementation("dev.wildware.composegl:composegl-ui:0.1.0")
     // One backend. This one draws through LibGDX.
-    implementation("uk.wildware.composegl:composegl-gdx:0.1.0-SNAPSHOT")
+    implementation("dev.wildware.composegl:composegl-gdx:0.1.0")
 }
 ```
-
-> **Not on Maven Central yet.** Until it is, clone the repo and run
-> `./gradlew publishToMavenLocal`, then add `mavenLocal()` to your repositories.
 
 > **Backends.** A backend is the piece that turns "draw a rounded box here" into
 > actual OpenGL calls. There are two: `composegl-gdx` (LibGDX) and
@@ -125,9 +127,9 @@ about LibGDX, windows, or OpenGL:
 ```kotlin
 // Hello.kt
 import androidx.compose.runtime.*
-import uk.wildware.composegl.ui.layout.*
-import uk.wildware.composegl.ui.modifier.*
-import uk.wildware.composegl.ui.widget.*
+import dev.wildware.composegl.ui.layout.*
+import dev.wildware.composegl.ui.modifier.*
+import dev.wildware.composegl.ui.widget.*
 
 @Composable
 fun Hello() {
@@ -156,12 +158,12 @@ import com.badlogic.gdx.*
 import com.badlogic.gdx.backends.lwjgl3.*
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
-import uk.wildware.composegl.gdx.*
-import uk.wildware.composegl.ui.geometry.Size
-import uk.wildware.composegl.ui.host.UiHost
-import uk.wildware.composegl.ui.host.UiRenderer
-import uk.wildware.composegl.ui.input.PointerRouter
-import uk.wildware.composegl.ui.layout.*
+import dev.wildware.composegl.gdx.*
+import dev.wildware.composegl.ui.geometry.Size
+import dev.wildware.composegl.ui.host.UiHost
+import dev.wildware.composegl.ui.host.UiRenderer
+import dev.wildware.composegl.ui.input.PointerRouter
+import dev.wildware.composegl.ui.layout.*
 
 class HelloGame : ApplicationAdapter() {
 
