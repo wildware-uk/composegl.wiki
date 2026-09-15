@@ -41,7 +41,8 @@ Every picture on this wiki is a photograph of the real toolkit, taken by
 | **[[Your first screen]]** | a window, a panel and a working button, in about eighty lines |
 | **[[Layout]]** | `Column`, `Row`, `Box`, `FlowRow`, `Grid`, lazy lists and grids, `weight`, and what differs from Compose |
 | **[[Modifiers]]** | the full list, and the three rules that are ours |
-| **[[Widgets]]** | everything that ships, including the game tier |
+| **[[Widgets]]** | everything that ships in the toolkit: text, buttons, fields, collapsing headers, splitters, spinners, colour pickers, lists, tables, tooltips |
+| **[[Game widgets]]** | the game tier, in `composegl-game`: bars, reticle, damage numbers, cooldowns, hotbar, minimap, particles |
 | **[[Animation]]** | clocks, springs, panels that animate in and out, screens that crossfade or slide, and pausing it all to look |
 
 ## Then
@@ -57,6 +58,7 @@ Every picture on this wiki is a photograph of the real toolkit, taken by
 | **[[Backends]]** | LibGDX, raw OpenGL, a browser tab, Android, and writing your own |
 | **[[KorGE]]** | a screen on a KorGE stage: fonts, skins, input, split-screen, in-world panels, testing, and the limits |
 | **[[Testing]]** | a whole interface tested with no window and no GPU, and `@Preview` composables drawn to PNGs |
+| **[[Debugging]]** | overlays for layout, focus, overdraw, draw calls, redraws and text, and an inspector, from `composegl-debug` |
 | **[[Custom layouts]]** | writing your own `MeasurePolicy` when the three are not enough |
 
 ---

@@ -63,7 +63,7 @@ What runs on which clock unless you say otherwise:
 | animated values, `Animatable`, `updateTransition` | `Bar`'s trail |
 | `AnimatedVisibility`, `Crossfade`, `AnimatedContent` | `Reticle` |
 | `animateContentSize`, `animatePlacement` | `DamageNumberLayer` |
-| `shake`, `marquee`, `repeatingClickable` | `ParticleLayer` |
+| `shake`, `marquee`, `repeatingClickable`, `Spinner`, `IndeterminateBar` | `ParticleLayer` |
 | sprite-sheet animations, `Typewriter`, `Notifications` | `RadialCooldown` |
 
 ### Pausing and stepping, while you debug
@@ -326,6 +326,9 @@ and a size the chain or the parent fixes has nothing to animate. The default is 
 spring, so contents that change again part-way turn it round smoothly. A spec
 written inline is fine: specs compare by value, so recomposing does not cost a
 redraw. It costs nothing once it has arrived, and a test's `settle` waits for it.
+
+A [[collapsing header|Widgets#collapsing-headers]] is this with a title bar on top:
+`CollapsingHeader` grows and shrinks its section the same way.
 
 ### Sliding to a new place: animatePlacement
 

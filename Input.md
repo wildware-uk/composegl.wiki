@@ -124,7 +124,7 @@ focus.focusSearch = object : BeamFocusSearch() {
 When focus goes somewhere you did not expect, turn on `FocusOverlay(enabled = debug)`:
 it draws an arrow from the focused widget to wherever each direction goes, outlines what
 can be focused, shades traps and tints where clicks land, `hitShape` holes included. See
-[Testing](Testing.md#focus-and-clicks-on-the-screen).
+[Debugging](Debugging.md#focus-and-clicks-on-the-screen).
 
 ---
 
@@ -339,6 +339,36 @@ GamepadNavigator(focus, onBack = { if (!backs.back()) state.back() })
 
 ---
 
+## Shortcuts
+
+A key goes to the focused widget first, then outwards to its parents. Ctrl+S has to
+save from anywhere, and "anywhere" is not inside the thing that saves. So a widget
+can ask for the keys nobody around focus wanted:
+
+```kotlin
+val save = remember {
+    KeyHandler { event ->
+        (Modifiers.Primary + Key.S).matches(event).also { if (it) save() }
+    }
+}
+Box(Modifier.onShortcutKey(save)) { Editor() }
+```
+
+`KeyRouter` offers a key here after the walk from focus found no taker, and before
+`KeyNavigator` moves focus. Three rules:
+
+- **Last.** A text field that uses Ctrl+A keeps it.
+- **Inside the dialogue.** Only nodes inside the innermost focus trap hear it, so a
+  shortcut does not fire through an open dialogue.
+- **Seen.** A faded-out panel's shortcuts are off.
+
+`Modifiers.Primary` is Command on a Mac and Control everywhere else.
+`KeyShortcut.label` writes it the way that machine does: `Ctrl+S`, `Cmd+S`.
+`Modifier.onShortcutGamepad` is the same for a pad button, asked before
+`GamepadNavigator` acts. A `MenuBar` uses both; see [[Widgets]].
+
+---
+
 ## Long press, double click, hold to repeat
 
 ```kotlin
@@ -375,6 +405,12 @@ the game. It also means a test runs a two-second hold by advancing frames.
 
 A `clickable` with no `onDoubleClick` or `onLongPress` is timed by nothing, so a
 held plain button still costs no frames.
+
+A widget with a `Modifier.contextMenu` and no `onLongPress` of its own opens that
+menu on a long press instead, and so does a plain button inside it. Only a
+pointer's hold does that: a held Enter or South stays a click, and a press that
+moves stops being a hold. A right-click opens it too, and so do Shift+F10 and a
+pad button on the focused widget. See [[Widgets]].
 
 ![a quantity picker with + held down](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/input-hold-to-repeat.png)
 
@@ -506,6 +542,12 @@ Modifier.onGamepadEvent { event ->
 It walks out from the focused node like a key. Take an up only when you took its
 down, or the navigator is left holding a button that never comes up.
 
+A control that holds on to a button or a stick push of its own will not hear it let go
+if the pad is unplugged, so every handler on that walk is also told
+`GamepadEvent.Disconnected`. Nothing can take it — the navigator lets go either way —
+but it is the moment to stop whatever the held button was doing. The same goes for
+focus moving away: the release goes to wherever focus went, so let go then too.
+
 `Cancel` is the one people forget. The window lost focus, the platform started a
 system gesture, a finger lifted outside the screen — whatever had the pointer must
 let go **without** firing a click. Handle it and a dragged slider does not stick.
@@ -629,7 +671,7 @@ existed.
 
 ## What next
 
-- **[[Widgets]]** — `TextField`, `Slider`, `Hotbar` and what they do with input
+- **[[Widgets]]** — `TextField`, `Slider` and what they do with input; **[[Game widgets]]** — `Hotbar`
 - **[[Backends]]** — the translators that ship, and writing your own
 - **[[Split-screen]]** — several players in one window, each pad routed to its own interface
 - **[[Testing]]** — handing the toolkit events with no window anywhere
