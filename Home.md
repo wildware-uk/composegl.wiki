@@ -34,7 +34,7 @@ Every picture on this wiki is a photograph of the real toolkit, taken by
 | | |
 |---|---|
 | **[[Your first screen]]** | a window, a panel and a working button, in about eighty lines |
-| **[[Layout]]** | `Column`, `Row`, `Box`, `weight`, and what differs from Compose |
+| **[[Layout]]** | `Column`, `Row`, `Box`, `FlowRow`, `Grid`, lazy lists and grids, `weight`, and what differs from Compose |
 | **[[Modifiers]]** | the full list, and the three rules that are ours |
 | **[[Widgets]]** | everything that ships, including the game tier |
 
@@ -44,9 +44,12 @@ Every picture on this wiki is a photograph of the real toolkit, taken by
 |---|---|
 | **[[Skins]]** | one JSON file holds every colour in your game, and hot reloads |
 | **[[Input]]** | mouse, keyboard, pad, focus, and giving the world what the interface did not want |
+| **[[Saving state]]** | the tab, the scroll position and the half-typed name, still there when a screen comes back |
+| **[[Split-screen]]** | local co-op: a HUD per player, and each pad routed to its own player |
+| **[[Localisation]]** | strings by language, screens that mirror for Arabic and Hebrew, and Hebrew and English on one line |
 | **[[Shaders]]** | blur, outline, dissolve — and your own GLSL bound to any widget |
-| **[[Backends]]** | LibGDX, raw OpenGL, Android, and writing your own |
-| **[[Testing]]** | a whole interface tested with no window and no GPU |
+| **[[Backends]]** | LibGDX, raw OpenGL, a browser tab, Android, and writing your own |
+| **[[Testing]]** | a whole interface tested with no window and no GPU, and `@Preview` composables drawn to PNGs |
 | **[[Custom layouts]]** | writing your own `MeasurePolicy` when the three are not enough |
 
 ---
@@ -64,5 +67,6 @@ Every picture on this wiki is a photograph of the real toolkit, taken by
 
 Games. A HUD that costs nothing while it is standing still, bars with a damage
 trail, a crosshair with spread and hit markers, damage numbers anchored in the
-world, pad navigation that works without being wired up, and prompts that change
-the moment somebody picks up a controller.
+world, pad navigation that works without being wired up, prompts that change
+the moment somebody picks up a controller, and a text size setting that makes
+the words bigger without making the whole interface bigger.

@@ -77,6 +77,36 @@ Four of them, and a style names the ones it cares about:
 label drops a pixel while its border stays put. It is the cheapest convincing thing
 in a game interface, and it belongs in the file rather than in a widget.
 
+`corner` is one radius for all four corners, or a radius per corner — four numbers
+clockwise from the top-left, or an object naming only the rounded ones:
+
+```jsonc
+"tab":         { "background": { "fill": "#232A35", "corner": { "topLeft": 8, "topRight": 8 } } },
+"tab.docked":  { "background": { "fill": "#232A35", "corner": [12, 0, 0, 12] } }
+```
+
+There is no two-number form: two radii could mean top and bottom or left and right,
+so the reader stops and says so rather than guessing.
+
+---
+
+## Gradients
+
+Say `gradient` where you would say `fill`. The key is which way it runs, and the
+value is its two colours:
+
+```jsonc
+"sky":      { "background": { "gradient": { "vertical": ["#3A6EA5", "#1B2A41"] }, "corner": 6 } },
+"health":   { "background": { "gradient": { "horizontal": ["#4CD964", "#FF3B30"] } } },
+"sheen":    { "background": { "gradient": { "linear": ["#FFFFFF", "#00FFFFFF"], "angle": 45 } } },
+"vignette": { "background": { "gradient": { "radial": ["#00000000", "#C0000000"] } } },
+"tab":      { "background": { "gradient": { "vertical": ["#5B8DEF", "#232A35"] }, "corner": { "topLeft": 8, "topRight": 8 } } }
+```
+
+`angle` is degrees clockwise from pointing right, and only `linear` takes one.
+`corner` (one radius or one per corner), `border`, `borderWidth` and `padding` work as they do on a fill. A state's
+`tint` reaches both colours, so a disabled button fades its whole gradient.
+
 ---
 
 ## Art
@@ -102,6 +132,46 @@ nine-patch here rather than in code:
 `slice` is how far in the stretchable middle starts — one number for all four
 sides, or four. `padding` is the gap between the art's frame and its contents, so
 changing the picture changes the gap and no layout code moves.
+
+### Nine pieces instead of one picture
+
+If your atlas is mipmapped you may see a faint line across the middle of a panel at
+small sizes: the stretched band is taken from a rectangle inside one texture, and a
+coarser mip level averages it together with whatever the packer put next to it. Name
+the nine pieces separately and the band can be a single texel, which no mip can
+reach past:
+
+```jsonc
+"frame": {
+  "background": {
+    "patch": {
+      "topLeft": "frame/tl", "top": "frame/t", "topRight": "frame/tr",
+      "left":    "frame/l",  "centre": "frame/c", "right":   "frame/r",
+      "bottomLeft": "frame/bl", "bottom": "frame/b", "bottomRight": "frame/br"
+    },
+    "padding": 9
+  }
+}
+```
+
+There is no `slice` here and writing one is an error: the pieces already say how
+thick each border is. **Every piece is optional** — bar the last one, since an empty
+`"patch": {}` is nine nothings and a load error — and one you leave out means that
+row or column has no slice at all, so a scrollbar track is three pieces:
+
+```jsonc
+"track": { "background": { "patch": { "left": "bar/cap", "centre": "bar/fill", "right": "bar/cap" } } }
+```
+
+Two rules, both checked at load. Pieces down the same side must agree on how thick
+they are, because that thickness *is* the slice. And two pieces that both `tile`
+along the same axis must be the same size, or they repeat at two different pitches
+and the pattern down one side drifts out of step with the other — pieces that
+`stretch` are free to differ, which is what lets the middle be one texel.
+
+In Kotlin the same thing is `NinePatch.of(NineRegions(topLeft = …, top = …, …))`.
+These nine handles are not a picture: hand them to `Image`, to a skin's `image`
+background, or to any of this toolkit's canvases and you get told so, by name.
 
 ---
 
@@ -140,6 +210,54 @@ the demo does it:
 ```kotlin
 val source = if (Files.exists(onDisk)) FileSkinSource(onDisk) else Packaged
 ```
+
+---
+
+## Letting the player choose one
+
+High contrast, a colourblind palette, light and dark — each of those is a skin, and
+the player picks it from the options screen while the options screen is open. Keep
+the choice in state and hand it to `ProvideSkin`:
+
+```kotlin
+val skins = listOf(Skin.Default, Skin.HighContrast)
+var skin by remember { mutableStateOf(skins.first()) }
+
+ProvideSkin(skin) {
+    Game()
+    // on the options screen:
+    Stepper(options = skins, selected = skin, onSelect = { skin = it }, label = { it.name })
+}
+```
+
+![The same options panel in the standard skin and in high contrast](images/skins-switch.png)
+
+The frame after the player moves the stepper is drawn entirely in the new skin:
+every background, border and text colour, and text measured again if the new skin's
+sizes or fonts differ. Nothing the player did is lost. What they typed, the boxes
+they ticked, where focus is and what the pointer is over all stay put, because a
+skin change restyles the widgets rather than building them again.
+
+`Skin.HighContrast` ships with the toolkit: black surfaces, white text and edges,
+two-pixel borders, and focus in yellow. It names every style the default does, in
+the same sizes, so switching between the two moves nothing on the screen — the
+stepper the player just used is still under their thumb.
+
+A skin file can say what it is called, which is what `it.name` shows:
+
+```jsonc
+{ "name": "Colourblind", "styles": { … } }
+```
+
+Your own skins work the same way. A `ReloadingSkin` can be one of the choices —
+pass `reloading.skin` when it is the chosen one — and an artist's saves still reach
+the screen while it is. A `SkinOverride` inside the game is laid over whichever skin
+the player chose.
+
+If your game's skin has styles of its own, lay the high-contrast skin over it rather
+than swapping it in, so those styles are still there:
+`remember(mine) { mine.overriddenWith(Skin.HighContrast) }`. Every style the toolkit
+names turns high contrast, and your own keep their look.
 
 ---
 

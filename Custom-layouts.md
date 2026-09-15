@@ -64,6 +64,20 @@ placeable.at(x, y)                                // inside the layout { } block
 layout in the tree has a size, which is why you can place a child you measured
 earlier without measuring it again.
 
+### Baselines
+
+A measured child knows where its text stands: `placeable.firstBaseline` and
+`placeable.lastBaseline`, down from its top, or `NaN` when it has no text. That is
+how a layout of your own lines things up by their letters.
+
+You rarely need to report one. A layout that only arranges children reports the
+baselines of the text inside them without being asked. A layout that draws text
+itself says where its lines are:
+
+```kotlin
+layout(width, height, firstBaseline = ascent, lastBaseline = ascent + (lines - 1) * lineHeight) {}
+```
+
 ---
 
 ## Measure each child exactly once
@@ -81,6 +95,42 @@ If you want a child's size before deciding the constraints for it — the classi
 reason people measure twice — measure it loose once, keep the `Placeable`, and work
 from that.
 
+Or ask it first. Asking is not measuring, so it does not count:
+
+```kotlin
+val wanted = measurables[0].maxIntrinsicWidth(height = constraints.maxHeight)
+val placeable = measurables[0].measure(Constraints.fixed(wanted, 40f))
+```
+
+---
+
+## Intrinsic sizes
+
+`Modifier.width(IntrinsicSize.Max)` asks a layout how big it would like to be before
+measuring it (see [[Layout]]). Your policy already has an answer: by default the
+toolkit runs your `measure` over stand-ins that report each child's own intrinsic size,
+so a ring of icons reports the ring's size without you writing anything.
+
+Override the four when that is wrong or wasteful:
+
+```kotlin
+override fun MeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Float) =
+    measurables.maxOfOrNull { it.maxIntrinsicWidth(height) } ?: 0f
+```
+
+Three cases where it is worth it. A leaf whose measure cannot tell its narrowest from its
+widest — `Text` answers `minIntrinsicWidth` with its longest word. A layout with
+weights, where measuring with unlimited room hands every weighted child a share of
+nothing — `Row` and `Column` write their own for that reason.
+
+And one where it is required: a `measure` that writes anything down. The default runs
+your `measure` with made-up room, so a scroll area that clamps its position there, or a
+lazy list that records its window size, would be scrolled back or recomposed by the
+question. `ScrollArea`, `LazyColumn`, `TextField` and `Typewriter` all answer directly
+for that reason.
+
+An answer asks children; it never measures them.
+
 ---
 
 ## What a child can tell you
@@ -96,6 +146,51 @@ val alignment = measurables[index].layoutData.alignment ?: contentAlignment
 That is how `Modifier.weight(1f)` and `Modifier.align(...)` reach the layout that
 has to honour them. Nothing else about a child is visible, which is what stops
 layouts reaching into each other.
+
+### Telling children apart
+
+A layout with named parts — a list item with an icon, a label and a badge; a HUD
+with a centre slot and four corners — should not find them by position. The
+moment one of them is only there sometimes, "the first child" is a different
+child. Give each one a name instead:
+
+```kotlin
+val ListItem = MeasurePolicy { measurables, constraints ->
+    val placeables = measurables.map { it.measure(constraints.loosen()) }
+    fun slot(id: String) =
+        measurables.indexOfFirst { it.layoutId == id }.takeIf { it >= 0 }?.let { placeables[it] }
+
+    val icon = slot("icon")
+    val label = slot("label")
+    val badge = slot("badge")
+    val width = constraints.maxWidth
+
+    layout(width, placeables.maxOfOrNull { it.height } ?: 0f) {
+        icon?.at(0f, 0f)
+        label?.at((icon?.width ?: 0f) + 10f, 0f)
+        badge?.at(width - badge.width, 0f)
+    }
+}
+
+Layout(measurePolicy = ListItem, content = {
+    if (unread > 0) Badge(unread, Modifier.layoutId("badge"))   // only sometimes, and first
+    Icon(mail, Modifier.layoutId("icon"))
+    Text("Inbox", Modifier.layoutId("label"))
+})
+```
+
+![two list items from the same layout, one with a badge written before its icon](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/layout-slots.png)
+
+- A name is anything with an `equals`: a string, an enum, an object.
+- Named twice, the later name wins.
+- It changes on a later frame like anything else — rename a child and it moves
+  slot.
+- `Row`, `Column` and `Box` ignore it. It means something only to a layout that
+  reads it.
+- A layout sees only its own children's names. A name on something inside a
+  child — an icon wrapped in a `Box` — is not seen; put it on the `Box`.
+- Every child still has to be measured once, named or not, including ones your
+  layout has no slot for.
 
 ---
 
