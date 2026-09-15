@@ -3,13 +3,14 @@
 A backend is the bit that turns "draw a rounded box here" into actual OpenGL, and
 "how wide is this word?" into a number.
 
-Three ship. None is required: the toolkit names no engine anywhere.
+Four ship. None is required: the toolkit names no engine anywhere.
 
 | module | what it is |
 |---|---|
 | `composegl-gdx` | LibGDX. Desktop, Android, iOS. The one to ship a game on. |
 | `composegl-lwjgl3` | Raw OpenGL and stb_truetype. Desktop only. |
 | `composegl-webgl` | WebGL in a browser tab, from WebAssembly. The page's own fonts and input. |
+| `composegl-korge` | KorGE 6. A screen is a view on the stage (`Container.composeGl`), with KorGE's input. Desktop JVM for now; try `./gradlew :composegl-demo-korge:run`. |
 | `composegl-android` | Not a backend — the things about an Android phone LibGDX cannot answer. |
 | `composegl-robovm` | The same, for an iPhone, through UIKit. |
 
@@ -21,11 +22,22 @@ Three ship. None is required: the toolkit names no engine anywhere.
 keyboard, Android and iOS. A game needs all of those and the toolkit provides none
 of them.
 
-The LWJGL3 backend exists to keep the others honest. It is written against the same
-interface, shares **no code** with the LibGDX one, and draws the same test scenes —
-so anything the toolkit quietly assumes about LibGDX shows up here as a picture
-that came out wrong or as code that will not compile. Both backends' golden images
-are checked against each other in CI.
+The LWJGL3 backend is the reference thin wrapper. It draws with the library's own
+renderer, `composegl-render`, and adds only what raw OpenGL needs: a `Gl` binding, a
+glyph rasteriser and a window. The LibGDX backend is a thin wrapper too: `GdxGl` over
+`Gdx.gl` and `Gdx.gl30`, FreeType glyphs, and LibGDX's input. So is the KorGE backend:
+it binds the `KmlGl` of the frame KorGE is drawing, rasterises glyphs with KorGE's
+TrueType reader, and hands KorGE its cached GL state back after every frame. And so is
+the WebGL backend: `WebGl` over the page's WebGL 2 or WebGL 1 context, glyphs from the
+browser's 2D canvas, and the DOM's input. How they got there is
+`docs/superpowers/specs/2026-09-15-shared-gl-renderer.md`.
+
+Each backend has its own golden images, and CI checks each backend against its own.
+The LibGDX, WebGL and KorGE backends go one step further: besides their own goldens,
+their scenes with no text in them must also match the LWJGL3 goldens. Scenes with text
+are never compared across backends by a test — FreeType, stb_truetype and the others
+never agree on a glyph pixel for pixel — so that comparison is one a person makes by
+looking at the sets.
 
 ---
 
@@ -48,8 +60,9 @@ val host = UiHost()
 host.setContent { ProvideFonts(fonts) { ProvideSkin(skin.skin) { Hud(state) } } }
 ```
 
-`GdxCanvas(sprites, fonts.atlas)` on its own is still there for a game that wants
-only the canvas. Neither builds anything on the GPU until the first thing is drawn,
+`GdxCanvas(sprites, fonts)` on its own is still there for a game that wants only the
+canvas (`GdxCanvas(sprites, fonts.atlas)` means the same). Text does not kern: a width
+is the sum of the advances, as on every backend. Neither builds anything on the GPU until the first thing is drawn,
 so both can be constructed before the interface is ready; `canvas.warmUp()` — on
 `UiCanvas`, and a no-op on a canvas with nothing to build — pays for the mesh and the
 shader on a loading screen, where the player will not see a stutter.
@@ -60,6 +73,9 @@ LWJGL3:
 val backend = Lwjgl3Backend(window, StbFonts().apply { registerTrueType(…) })
 val canvas = backend.canvas
 ```
+
+The window asks for desktop OpenGL. `GlfwWindow(…, context = GlfwContext.Es3)` (or `Es2`)
+asks for OpenGL ES through EGL instead, and the backend draws on it with `LwjglGles`.
 
 Then the same loop, whichever you chose — one renderer, made once:
 
@@ -113,11 +129,17 @@ What the page gives you, translated:
 | **haptics** | `navigator.vibrate` on a phone, the pad's rumble where it has one |
 | **size** | the canvas follows its size on the page times the device pixel ratio, and the viewport letterboxes the design into it |
 
-**Fonts** are drawn by the browser. Each glyph is drawn once with the 2D canvas onto
-an atlas page and is a quad from then on, so a screen of panels and labels is still
-one draw call. A character outside ASCII and Latin-1 is drawn on demand the first
-time a label needs it — including from the system's fallback fonts — rather than
-coming out as `?`.
+**Drawing** is `composegl-render`'s, like every thin wrapper's: the backend is `WebGl`
+(the `Gl` binding over the page's WebGL 2 or WebGL 1 context), a 2D-canvas glyph
+rasteriser, and `WebGlTexture`. When the browser takes the GPU away and gives it back
+(`webglcontextlost` / `webglcontextrestored`), the canvas forgets its WebGL objects and
+builds them again on the next frame.
+
+**Fonts** are drawn by the browser. Each glyph is drawn once with the 2D canvas into the
+shared glyph atlas and is a quad from then on, so a screen of panels and labels is still
+one draw call. Every glyph is drawn on demand the first time a label needs it —
+including from `fallBackTo` fonts and the system's own fallback fonts, which the browser
+picks per character from a CSS font list — rather than coming out as `?`.
 
 **Try it: [the showcase](https://wildware-uk.github.io/composegl/)**, a tour of every
 widget, layout, animation, effect and debug tool, published to GitHub Pages from
@@ -133,20 +155,20 @@ Chromium and clicks, taps and pages through every section.
 
 What differs in a browser, today:
 
-- **Emoji** come from the visitor's system fonts, drawn once into the glyph atlas. A
-  machine with no emoji font shows boxes, and colour emoji are tinted by the label's
-  colour like any glyph.
+- **Emoji** come from the visitor's system fonts, drawn once into the glyph atlas in their
+  own colours. A machine with no emoji font shows boxes.
 - **Joined scripts** such as Arabic are drawn a character at a time, so letters do not
   join. Hebrew and other scripts without joining forms are fine.
 - **Pads** appear only after a button is pressed while the page has focus — a browser
   rule, not the toolkit's.
 - **Frame times** are coarse, because browsers blunt their clocks on purpose.
 
-The backend is held to the same scenes as the other two. Its own goldens are drawn
+The backend is held to the same scenes as the other three. Its own goldens are drawn
 in headless Chromium with WebGL in software, and the scenes with no text in them are
 also compared with the raw OpenGL backend's goldens by the same rule — shapes, clips,
 layers and effects have no reason to differ between OpenGL and WebGL. The tests are
-`./gradlew :composegl-webgl:wasmJsBrowserTest`; set `CHROME_BIN`, or have Playwright's
+`./gradlew :composegl-webgl:wasmJsBrowserTest`, and `wasmJsBrowserWebGl1Test` runs them
+again with WebGL 2 switched off in the browser; set `CHROME_BIN`, or have Playwright's
 Chromium installed.
 
 ---
@@ -245,71 +267,59 @@ an iPhone: `UiKitSoftKeyboard`, `UiKitTextInput` and `UiKitHaptics`.
 
 ## Writing your own
 
-Implement `UiBackend`:
+**The library draws; a backend is a thin wrapper.** `composegl-render` holds the one
+renderer: the canvas, the batch, the shape shader, layers, render targets, shader
+effects, the glyph atlas, fallback fonts, emoji and draw-call tracing. On OpenGL a
+backend supplies four small things and nothing that draws:
+
+| piece | what it is | lwjgl3's | webgl's |
+|---|---|---|---|
+| a `Gl` binding | about seventy calls, each a one-liner onto your GL (`glDrawElements`, `glUniform4f`, …) | `LwjglGl.kt` | `WebGl.kt` |
+| a `GlyphRasteriser` | one font at one size, one glyph at a time: metrics, advance, a coverage or colour bitmap | `StbRasteriser` in `StbFonts.kt` | `CanvasRasteriser` in `WebFonts.kt` |
+| a `TextureResolver` | your texture type as a GL name and texture coordinates | `GlTexture.Resolver` | `WebGlTexture.Resolver` |
+| the engine handoff | what `raw { }` hands a game, and `HostState.Leave` or `Restore` | `GlCanvas` | `WebGlCanvas` |
+
+LibGDX's are `GdxGl.kt`, `FreeTypeRasteriser` in `GdxFonts.kt`, `GdxTexture.Resolver` and
+`GdxCanvas`, whose `raw { }` opens the game's `SpriteBatch` on the frame's projection. On
+Android, `GdxCanvas` notices a lost context by itself when the next frame begins.
 
 ```kotlin
-interface UiBackend {
-    val canvas: UiCanvas
-    val fonts: FontProvider
-    val clipboard: Clipboard
-    val softKeyboard: SoftKeyboard
-    val textures: TextureSource
-    val cursor: SystemCursor          // optional: defaults to one that does nothing
-    val haptics: Haptics              // optional: defaults to Haptics.None
+class MyCanvas(fonts: MyFonts) : RenderCanvas(GlDevice(MyGl, HostState.Leave), fonts, MyTextures) {
+    override fun handOver(projection: FloatArray, viewport: Viewport): Any = MyFrame(projection, viewport)
 }
+class MyFonts : AtlasFonts(MyRasteriser, MyImageDecoder)
 ```
 
-The real work is `UiCanvas`, and it is deliberately short — about ten calls:
-`rect`, `border`, `shadow`, `text`, `image`, `fan`, a clip stack, an alpha stack,
-a blend stack, and `raw`.
+KorGE's pieces are `KorgeKmlGl.kt`, `KorgeRasteriser` in `KorgeFonts.kt`,
+`KorgeTexture.bind` (which binds through KorGE, so KorGE uploads a changed bitmap), and
+`KorgeCanvas`. A render texture KorGE reads back top row first is drawn with
+`begin(viewport, target, clear, topRowFirst = true)`.
 
-A long drawing interface is a long list of things every future backend has to
-reimplement, and most of what an interface draws is a rounded rectangle with some
-text on it. Anything richer goes through `raw { }`, which hands your own drawing
-object back to whoever asked for it.
+Pick `HostState.Leave` when your engine sets the GL state it needs before it draws;
+`Restore` when it caches GL state and believes the cache (KorGE, three.js). If your
+context can be lost (Android, the browser), call `canvas.contextLost()` when it is.
 
-The optional extras, each of which degrades rather than fails:
+Then implement `UiBackend` round them — `canvas`, `fonts`, `clipboard`,
+`softKeyboard`, `textures`, and optionally `cursor` and `haptics` — and translate your
+platform's input into the four [[Input|`InputSink`]] calls.
 
-- `cursor` — `set(PointerIcon)`, the mouse cursor's shape. Leave it and the shape
-  never changes; a phone has nothing to change anyway. Show the arrow for a shape you
-  have no picture for.
-- `layer(bounds) { }` and `drawLayer(...)` — offscreen drawing, which is what
-  [[Shaders|effects]] are built on. Return null and effects simply do not happen.
-- `cutLayer(layer, destination, outline)` — a layer put down through a convex outline,
-  which is what `Modifier.clipShape` is built on. `featherOutline` cuts the outline
-  into quads with a one-pixel soft edge for any batch that draws quads. Leave it and
-  shaped clips fall back to the node's rectangle; say so in `cutsLayers`.
-- `textRing(layout, x, y, colour)` — one copy stamped for a text outline's ring.
-  Leave it and it is plain `text`, which is right for letters. If you draw some
-  glyphs as pictures in their own colours (emoji), override it to leave those out,
-  or the ring is eight emoji smeared round the real one.
-- `drawCalls` — how many times you handed work to the GPU this frame. Return -1 and
-  the frame budget shows nothing for it.
-- `traceDrawCalls(trace)` — keep the trace, and each time you hand work to the GPU call
-  `trace.record(BatchBreak.Texture)` (or `Blend`, `Clip`, `Layer`, `Shader`, `Raw`,
-  `Full`, and `End` for the frame's last). Only when something was queued: an empty flush
-  is not a draw call. The trace already knows which node is drawing. Leave it and the
-  overlay lists no culprits; say so in `tracesDrawCalls`.
-- `image(texture, destination, degrees, …)` — a turned picture. Leave it and the
-  default draws it upright; say so in `rotatesImages`.
-- `drawLayer(layer, destination, mirrorX, mirrorY)` — a flipped picture, for
-  `Modifier.mirror`. Leave it and the default draws it the right way round; say so
-  in `mirrorsLayers`, and the toolkit skips the picture and keeps clicks unflipped.
-- `drawLayer(layer, destination, degrees, …)` and `drawLayerOnto(layer, destination,
-  corners)` — a layer turned, or put down on four corners, which is what
-  `Modifier.rotate` and `Modifier.skew` are composited with. Leave them and the
-  default puts the picture down upright in `destination`; say so in `turnsLayers`
-  and `drawsLayersOnto`.
-- `drawLayer(layer, destination, transform)` — a picture through a `Matrix4`, for
-  `Modifier.rotate3d`. Project each corner of `destination` with
-  `transform.project(x, y, into, at)` and hand the GPU the undivided x, y and w, so it
-  divides per pixel and the picture does not bend. Leave it and the default draws the
-  picture flat in `destination`; say so in `tiltsLayers`.
-- `pushBlend(mode)` / `popBlend()` — additive blending, for light. Leave them and
-  everything paints the ordinary way; say so in `supports(mode)`.
-- Everything in `raw { }` — your business entirely.
+`RendererConfinementCheck` keeps it thin. One line in your build file,
+`confineRenderer("MyGl.kt")`, fails the build if shader text appears anywhere in your
+module, if a draw, shader, blend or framebuffer call appears outside the binding file,
+or if the binding grows past 400 lines.
 
-**The rule for `raw` and for `layer`: leave your own state as you found it.**
+A graphics API that is not OpenGL implements `GpuDevice` instead of `Gl` — about
+sixteen members — and ships its own port of the shape shader. Nothing above the device
+knows OpenGL exists.
+
+### If you really must draw yourself
+
+`UiCanvas` is the interface `RenderCanvas` implements, and it is deliberately short: `rect`,
+`border`, `shadow`, `text`, `image`, `fan`, a clip stack, an alpha stack, a blend stack
+and `raw`. The richer calls — `layer`, `cutLayer`, `textRing`, turned and tilted
+layers, `drawCalls`, `traceDrawCalls` — each have a capability flag and a default that
+degrades rather than fails. **The rule for `raw` and for `layer`: leave your own state
+as you found it.**
 
 ### The escape hatch, in detail
 
@@ -324,22 +334,21 @@ approximate a block it knows nothing about. So it is a question instead.
 - `rawX(x)` / `rawY(y)` — a coordinate this interface would take, as the one your
   drawing object wants. Once the object is handed over the block is writing your
   coordinates, so only you can convert them. Both default to the identity; override
-  `rawY` if you measure y upwards, as both backends here do.
+  `rawY` if you measure y upwards, as every backend here does.
 - `raw(destination) { }` — the same hatch with the origin moved to the node, so a
   block that draws at `0, 0, width, height` fills it. Say so in `movesRawOrigin`.
   Override both or neither: an unmoved origin is not a lesser picture, it is the same
   drawing in the wrong place.
 
-Then translate your platform's input into the four [[Input|`InputSink`]] calls, and
-you are done. `composegl-lwjgl3` is about 2,700 lines all in, and it is a fair
-guide to the size of the job.
+Each backend here is about 1,600 to 2,000 lines all in, and most of that is the window and
+its input rather than drawing. The OpenGL binding is 160 to 270 lines of one-liners.
 
 ---
 
 ## Testing a backend
 
 `composegl-testing` draws a set of scenes and compares them to per-backend golden
-PNGs. Add yours and the same scenes prove your backend agrees with the other two:
+PNGs. Add yours and the same scenes prove your backend agrees with the four here:
 
 ```
 COMPOSEGL_UPDATE_GOLDENS=1 ./gradlew :your-backend:test
@@ -348,6 +357,25 @@ COMPOSEGL_UPDATE_GOLDENS=1 ./gradlew :your-backend:test
 The comparison has tolerance in it — a channel or two, on under 1% of pixels —
 because two glyph rasterisers will never agree exactly, and nothing else about a
 frame should differ at all.
+
+### Which OpenGL is tested for real
+
+One device, `GlDevice`, draws on every OpenGL. Each kind of context it meets has a
+real run in CI, with Mesa's llvmpipe or Chrome's SwiftShader doing the drawing:
+
+| context | shaders | tested by |
+|---|---|---|
+| GL 2.1 | GLSL 1.10, as written | `:composegl-lwjgl3:test`, `:composegl-gdx:test` |
+| GL 3.2 core | `#version 150` | `:composegl-lwjgl3:testGl30`, `:composegl-gdx:testGl30` |
+| OpenGL ES 3 | `#version 300 es` | `:composegl-lwjgl3:testGles3` (EGL) |
+| OpenGL ES 2 | `#version 100` | `:composegl-lwjgl3:testGles2` (EGL, held to 2.0 with `MESA_GLES_VERSION_OVERRIDE`) |
+| WebGL 2 | `#version 300 es` | `:composegl-webgl:wasmJsBrowserTest` |
+| WebGL 1 | `#version 100` | `:composegl-webgl:wasmJsBrowserWebGl1Test` (WebGL 2 switched off in Chrome) |
+
+Every one runs the whole suite, goldens included, against the same golden images.
+Each run checks it really got the context it asked for and fails if the driver
+handed back another. The ES runs need `libgles2` and `libegl-mesa0` and a display
+(CI uses Xvfb).
 
 ---
 
