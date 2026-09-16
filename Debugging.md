@@ -2,9 +2,11 @@
 
 The tools for finding out why a screen looks or costs what it does, and for changing the game
 while it runs: floating windows of controls wired straight to your own properties, an overlay
-for the layout, an inspector to point at one widget, a console for typing commands at a running
-game, and overlays for overdraw, draw calls, focus, redraws and the lines inside text. Each one
-is drawn by the toolkit itself, so it looks the same on every backend.
+for the layout, an inspector to point at one widget, a browsable tree of the whole screen, a
+console for typing commands at a running game, live graphs of numbers that change every frame,
+and overlays for overdraw, draw calls, focus,
+redraws and the lines inside text. Each one is drawn by the toolkit itself, so it looks the
+same on every backend.
 
 For one widget, `Modifier.debugBounds()` stays in `composegl-ui`; see
 [Modifiers](Modifiers.md). For the tree as text, `dump`, see
@@ -37,14 +39,21 @@ import dev.wildware.composegl.debug.DebugWindowHost
 import dev.wildware.composegl.debug.DevConsole
 import dev.wildware.composegl.debug.FocusOverlay
 import dev.wildware.composegl.debug.FrameBudgetOverlay
+import dev.wildware.composegl.debug.Histogram
 import dev.wildware.composegl.debug.Inspector
 import dev.wildware.composegl.debug.LayoutOverlay
+import dev.wildware.composegl.debug.NodeTree
+import dev.wildware.composegl.debug.Plot
 import dev.wildware.composegl.debug.arg
 import dev.wildware.composegl.debug.rememberDevConsole
+import dev.wildware.composegl.debug.rememberPlotBuffer
 ```
 
-In 0.5.0 these were in `composegl-ui`, in `dev.wildware.composegl.ui.debug`. Moving to
-`composegl-debug` changes the import and adds the dependency; nothing else about them changed.
+The overlays, the inspector and the console were in `composegl-ui` in 0.5.0, in
+`dev.wildware.composegl.ui.debug`. Moving to `composegl-debug` changes the import and adds the
+dependency; nothing else about them changed. `Plot`, `Histogram`, `rememberPlotBuffer` and
+`NodeTree` are new here and were in no earlier version.
+
 What the renderer measures is still in `composegl-ui`, in `dev.wildware.composegl.ui.debug`:
 `FrameBudget`, `DrawCallTrace`, `OverdrawMap` and `measureOverdraw`, so a test can hold a screen to
 a budget with no debug module at all.
@@ -245,6 +254,70 @@ grows shows its new size. It only redraws when something it shows changed, and t
 off rebuilds nothing: the screen keeps its state and focus.
 
 ![a settings panel with its APPLY button pinned, and the inspector's panel listing the button's size, padding and modifiers above a tree of the screen](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/inspector.png)
+
+---
+
+## The whole screen as a tree
+
+The inspector answers "what is *this*?" for whatever the pointer is over. `NodeTree` answers
+"what is on this screen at all?" — which is the only way to reach a widget you cannot point
+at: one that is invisible, zero sized, clipped away, or under something else.
+
+```kotlin
+val inspection = rememberInspectorState()
+
+Inspector(enabled = debug, state = inspection) { Game() }
+NodeTree(inspection, Modifier.width(300f).height(320f))
+```
+
+Sharing one `rememberInspectorState()` is what joins the two: the rows open down to whatever
+the pointer is over, and choosing a row pins that node — outlined in orange on the screen,
+with the inspector's panel filled in. Without an inspector, point it at a node yourself:
+
+```kotlin
+var interfaceRoot by remember { mutableStateOf<UiNode?>(null) }
+val placed = remember { PlacedHandler { interfaceRoot = it } }
+
+Box(Modifier.fillMaxSize().onPlaced(placed)) {
+    Game()
+    NodeTree(interfaceRoot, Modifier.width(300f).height(320f))
+}
+```
+
+Each row says what the node is (`button #play`), how big it is, and what it has cost:
+
+| On a row | What it means |
+|---|---|
+| `c12` | twelve frames rebuilt the node — a new chain, a new drawing, a child added or taken away |
+| `r300` | three hundred frames only redrew it — a `marquee` sliding, a `Spinner` turning |
+| red, fading | the count ticked on this frame. A widget still glowing on a still screen is the one costing you a frame every frame |
+
+Those are `RedrawOverlay`'s numbers, read off the nodes rather than flashed over them;
+counting is turned on while the tree is composed and off again when it goes.
+
+| Do this | And you get |
+|---|---|
+| type in the box | every node whose name or tag has that text in it, and the nodes above them so there is a way down. `#play` finds it by tag, `button` by name |
+| clear the box | the rows back the way you had them before the first letter |
+| tick `0x0` | nodes with no width or no height left out, except where something showing sits under one |
+| click a row | that node chosen — pinned, with an inspector sharing its state |
+| up and down, right and left, Enter or the pad's South | the tree's own keys: move, open or go in, close or go out, choose. Mirrored in a right-to-left screen |
+
+It is a [[Widgets|TreeView]] underneath, so only the rows you can see are built and a screen of
+ten thousand nodes costs a screenful; and unlike the inspector it is skinned like any other
+tree, under `style`. Its own rows are left out of the walk, so pointing it at the root of the
+whole interface neither lists nor flashes on the tree itself.
+
+It is a plain composable, so it goes in a [window](#tweaking-values-while-the-game-runs) you can
+drag out of the way — which is where the showcase demo keeps it. Give it a height of its own: a
+window's body scrolls, so it offers what is in it all the room it asks for, and a tree told to
+fill that would have nothing to scroll inside.
+
+```kotlin
+DebugWindow("UI tree") {
+    NodeTree(interfaceRoot, Modifier.width(280f).height(320f))
+}
+```
 
 ---
 
@@ -560,8 +633,12 @@ ui.budget.busiest = 5
 
 `FrameBudgetOverlay` then lists the five nodes the most frames changed, most first, by test
 tag (`#score`) or by name, with how many frames. The counts are also on every node as
-`node.changes`, and `tree.countChanges = true` turns them on for a test that wants them
-alone. `budget.reset()` and `tree.resetChangeCounts()` start them again.
+`node.changes`, split into `node.composeChanges` (frames that rebuilt it) and
+`node.redrawChanges` (frames that only redrew it — a `marquee`, a `Spinner`). A node with a
+big `redrawChanges` and a small `composeChanges` is redrawing on purpose; one where both
+climb together is being rebuilt as well. `tree.countChanges = true` turns the counting on for
+a test that wants the numbers alone, `budget.reset()` and `tree.resetChangeCounts()` start
+them again, and `NodeTree` above puts all three beside the widget they belong to.
 
 Neither overlay marks anything changed itself, so turning them on does not make a still
 screen redraw. The budget's own numbers refresh four times a second on purpose and are left
@@ -613,6 +690,139 @@ to, or its hint's when it is empty — typewriters, tooltips and the letter on a
 `PromptGlyph`. A typewriter shows every line as it will stand once typed, so the
 guides do not crawl along with the letters. Damage numbers and a minimap's compass
 letters are not marked yet.
+
+---
+
+## Graphing a number that changes every frame
+
+A frame time printed as `7.31 ms` is unreadable at sixty hertz, and it says nothing about
+the spike that made the game stutter a second ago. `Plot` draws the same numbers as a line,
+where the spike is obvious:
+
+```kotlin
+import dev.wildware.composegl.debug.Plot
+import dev.wildware.composegl.debug.rememberPlotBuffer
+
+val frameTimes = rememberPlotBuffer(capacity = 240)
+
+LaunchedEffect(Unit) {
+    var last = 0L
+    while (true) withFrameNanos { now ->
+        if (last != 0L) frameTimes.add((now - last) / 1_000_000f)
+        last = now
+    }
+}
+
+Plot(frameTimes, Modifier.size(240f, 60f), range = 0f..33f, guides = listOf(16.6f), label = "frame")
+```
+
+![a debug window titled Telemetry over a game, holding a line graph of frame times with one tall spike in it, above lines reading Alive 9 and Wave 3](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/plot-window.png)
+
+The spike in that graph is the wave of drones behind it arriving: the frame they land on really
+does cost what the graph says, and the count under it is the same number the scene is drawn from.
+An average over that second would have hidden the whole thing.
+
+Here it is with the shutter left open — the wave lands, the graph takes the spike, and the trace
+carries it away to the left while the drones are shot down again:
+
+![a live graph of frame times: the trace fills from the left, a spike arrives when the drones do, and scrolls away as the drone count falls](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/plot-live.gif)
+
+`rememberPlotBuffer` is a ring of the last `capacity` numbers. Pushing one drops the oldest
+and **allocates nothing**, so a plot fed every frame for an hour costs what it cost on the
+first frame.
+
+- **The range.** With no `range` the graph scales itself to what it holds, and to the values
+  `guides` names, so a guide is never off the top. A fixed range is the honest one for a
+  frame budget: a graph that rescales itself makes every frame look equally bad. A value
+  outside the range is drawn flat against the edge rather than dropped. A series that never
+  changes is given room either side of its value, so a steady sixty runs across the middle
+  of the box instead of along its bottom edge, where it would read as nothing.
+- **Numbers that are not numbers.** A `NaN` or an infinity — a ping before the first reply,
+  a ratio over a zero denominator — is left out of the range, left out of the readout, and
+  leaves a gap in the trace, rather than taking the rest of the graph with it. Pointing at
+  the gap itself reads `-`, and so does the readout of a graph holding nothing else.
+- **Guides** are the horizontal rules: a frame budget, a target latency, a threshold.
+- **The readout** in the corners is the smallest, the mean and the largest of what is held,
+  with the newest value at the top right. Of the samples, not of the range: a plot drawn
+  against `0f..33f` still says the frame times really were 5 to 7 milliseconds.
+  `readout = false` leaves the graph bare.
+- **Hovering** picks out the sample under the pointer and puts its number in the corner.
+  `focusable = true` makes the graph somewhere Tab and the pad can go as well, and then Left
+  and Right — arrows, stick or D-pad — walk the cursor a sample at a time, Home and End jump
+  to the ends, and Escape puts it away.
+- **A column a sample.** A column is the width divided by the buffer's `capacity`, so a
+  buffer filling up grows from the left at a steady scale and a full one scrolls. On a
+  right-to-left screen it runs the other way, newest on the left.
+- **One draw call.** The guides, the fill, every segment of the line and the cursor are all
+  quads of the same kind a rectangle is, drawn one after another with nothing in between, so
+  a graph of 240 samples is one batch rather than 240. It is also why nothing here clips: a
+  clip flushes the batch, so the drawing holds itself inside its box by arithmetic.
+
+Pointing at the spike is how it gets a number put on it. The cursor is on the sample under the
+pointer, and the corner says what that sample was — 28.69 ms, which is also the largest of the
+window, written at the bottom right:
+
+![a frame time graph with the pointer on its spike: an upright orange line and a dot mark the sample, and the corner reads 28.69](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/plot-hover.png)
+
+`Histogram` is the same thing drawn as bars, for how often rather than when — a count per
+bucket, standing on zero:
+
+```kotlin
+Histogram(buckets, Modifier.size(240f, 60f), label = "hits per second")
+```
+
+Both take a `FloatArray` as well as a buffer, for numbers something else is already keeping:
+
+```kotlin
+val frames = remember { FloatArray(budget.window) }
+val count = budget.recentFrameMillis(frames)      // how many were written
+Histogram(frames, Modifier.fillMaxWidth().height(40f), count = count)
+```
+
+`FrameBudget.recentFrameMillis` is in `composegl-ui`, and copies into an array the caller
+already has, so asking every frame allocates nothing either.
+
+An array is read as it stands each time the screen recomposes; a `PlotBuffer` counts its own
+changes, so a plot of one is redrawn when a sample arrives and at no other time.
+
+Stack as many as the question needs. These three are the same moment three ways: what the frame
+cost, how many drones are up, and what the guns landed. The step in the middle graph and the spike
+in the top one are the same wave arriving.
+
+![three graphs stacked in one debug window: a line of frame times with a spike, a line of drone counts stepping up then down, and a histogram of hits](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/plot-stack.png)
+
+### What it looks like
+
+Everything comes from the skin, under `style` — `"plot"` by default:
+
+| Style | What it is |
+|---|---|
+| `plot` | the box: its background, its border and the padding the readout is written in |
+| `plot.line` | the trace, as its text colour |
+| `plot.fill` | the wash under the trace. A skin that does not name it gets no fill |
+| `plot.guide` | the horizontal rules |
+| `plot.cursor` | the upright line and dot at the sample being read |
+| `plot.bar` | a histogram's bars |
+| `plot.label` | the label and the min, mean and max |
+| `plot.value` | the value under the cursor |
+
+For a graph that has to read the same over anything — one lying over the game — pass
+`colours = PlotColours(line = …, fill = …, guide = …, cursor = …, bar = …)` and the skin is
+not asked. That is what the frame budget overlay does with its own.
+
+The same window in the high-contrast skin, on a right-to-left screen. Nothing was changed for it:
+the skin names its own colours, and the graph runs the other way because everything the toolkit
+lays out does, so the newest sample is on the left and the readout reads from the right.
+
+![a Telemetry window in the high-contrast skin, reading from the right, its frame time graph mirrored so the newest sample is on the left and the spike sits to the right of it](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/plot-rtl.png)
+
+### The frame budget's own graph
+
+`FrameBudgetOverlay` draws one under its numbers, from the budget's whole window, with a rule
+across it at `overMillis`. An average says what a frame usually costs; the graph is where the
+stutter nobody can average away is. It costs the screen no extra redraws — the overlay is
+already refreshed four times a second, and each refresh draws the last hundred and twenty
+frames at once. `FrameBudgetOverlay(budget, graph = false)` leaves it out.
 
 ---
 
@@ -670,6 +880,7 @@ What a tool can read off the tree, besides the rectangles every node has:
 | `node.drawnScale`, `drawnMirrorX`, `drawnMirrorY`, `isResizing` | what the pointer search stops at |
 | `node.changes`, `node.changedAtNanos`, `tree.clocks.frameNanos` | what changed, and when |
 | `tree.watchChanges()`, `tree.stopWatchingChanges()` | change counting, while a tool needs it |
+| `node.changes`, `node.composeChanges`, `node.redrawChanges` | how many frames changed it, and which kind |
 | `node.focusManager`, `focus.peek(direction)`, `focus.reachable()` | where focus goes, and why |
 | `focus.addMovedListener`, `removeMovedListener` | told when focus moves |
 | `policy.linearOrientation` | a `Row` or `Column`'s direction, or null |
