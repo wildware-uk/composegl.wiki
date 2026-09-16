@@ -1,9 +1,10 @@
 # Game widgets
 
-The in-play widgets: health bars with a damage trail, a crosshair, damage numbers
-anchored in the world, nameplates and waypoints pinned to points in the world,
-cooldowns, a hotbar, a minimap frame, a compass bar, notifications and
-particles. These are the ones that made this toolkit worth building.
+The in-play widgets: health bars with a damage trail, a crosshair, hit markers and
+damage direction arcs, a low-health vignette, damage numbers anchored in the world,
+nameplates and waypoints pinned to points in the world, cooldowns, a hotbar, a
+weapon wheel, a minimap frame, a compass bar, notifications and particles. These
+are the ones that made this toolkit worth building.
 
 ---
 
@@ -37,8 +38,9 @@ text that takes a [[ring|Widgets#outlined-text]] only when there is one,
 `RectCache`, for drawing the same rectangles every frame without allocating.
 
 **Their look is in the skin.** The default and high-contrast [[skins|Skins]]
-already have every style these use (`bar.*`, `reticle.*`, `damage.*`,
-`marker.*`, `cooldown.*`, `hotbar.*`, `minimap.*`, `compass.*`,
+already have every style these use (`bar.*`, `reticle.*`, `hitmarker.*`,
+`damage.*`, `vignette`, `marker.*`, `cooldown.*`, `hotbar.*`, `wheel.*`,
+`minimap.*`, `compass.*`,
 `notification.*`), so they look right with no setup. Your own skin file styles
 them by the same names.
 
@@ -83,6 +85,75 @@ reticle.hit(kill = true)
 
 Spread, bloom, hit markers. It is driven from your game code, not from state the
 interface owns.
+
+## Hit markers
+
+The ticks that flash over the middle of the screen when a shot lands. `Reticle`
+has a small one built in; this is the standalone widget, with a shape as well as
+a colour per kind — four ticks for an ordinary hit, eight for a critical, and the
+four with a diamond inside for a kill — and a hook for your own sound.
+
+```kotlin
+val marker = rememberHitMarkerState()
+HitMarker(marker, onHit = { kind -> audio.play(if (kind == HitKind.Kill) killSound else tick) })
+
+// …when a shot lands
+marker.hit(if (shot.killed) HitKind.Kill else if (shot.critical) HitKind.Critical else HitKind.Normal)
+```
+
+`onHit` is called on the frame the marker starts, which is where a game plays its
+own sound: the toolkit has no idea how yours does that, so it hands over the
+moment instead. Hitting again while a marker is still fading takes the marker over
+rather than stacking a second one on it. Keeping the state above the HUD is fine:
+a widget that comes back after the HUD was hidden does not flash, or sound, the
+hit it left behind.
+
+## Damage direction
+
+Arcs round the middle of the screen saying where the hits are coming from. Several
+stack, each fading on its own, so being shot at from two sides looks like being
+shot at from two sides.
+
+```kotlin
+val incoming = rememberDamageDirections()
+DamageDirectionLayer(incoming)
+
+// …when the player is hit
+val bearing = atan2(shooter.x - player.x, shooter.z - player.z) * 180f / PI.toFloat()
+incoming.hit(fromAngle = bearing - camera.yawDegrees, strength = 0.7f)
+```
+
+`fromAngle` is degrees clockwise from straight ahead: 0 in front, 90 on the
+player's right, 180 behind. `strength` goes from a thin faint arc to a thick bright
+one. It is a pool like the damage numbers, so a firefight allocates nothing, and
+the arcs go round the middle of the layer's own box — which is each player's own
+half in [[split-screen|Split-screen]]. They do not swap sides in a right-to-left
+interface: an arc is about the world, not about reading order. An arc is timed from
+the hit rather than from the frame it is first drawn on, so a pool held above a HUD
+the player can hide does not save the hidden minutes up and show them all at once.
+
+## Low-health vignette
+
+```kotlin
+LowHealthVignette(health = player.health / player.maxHealth, threshold = 0.3f)
+```
+
+Nothing at all above the threshold — no node, no drawing, no frames. Below it the
+ring closes in as health drops, and it beats like a heart that quickens the closer
+to dead the player is. It is one shader over the whole box through the same
+[[effect pipeline|Shaders]] a blur goes through, so the falloff is a real gradient;
+a backend that cannot take a picture of a layer gets a flat wash of the same
+colour instead.
+
+The beat is worked out from the clock as the frame is drawn, so it costs the
+composition nothing while it is up: the ring recomposes when health moves and not
+otherwise. The price is that the beat moves on the frames your game draws rather
+than on the frames the toolkit reports as changed — a host that skips drawing an
+unchanged frame shows a still ring. Every backend here draws every frame; one that
+does not should pass `pulse = false` and say it some other way.
+
+All three run on the world [[clock|Animation]], so a pause menu freezes the arcs,
+the marker and the beat rather than letting them run out behind it.
 
 ## Damage numbers
 
@@ -326,6 +397,132 @@ under the strip swaps to the other side, but the strip does not — north is in
 the same place in both:
 
 ![two heading strips in the black and white high-contrast skin, one with N and E and a line of English under it on the left, one with the Hebrew names and a line of Hebrew under it on the right, both reading 42 degrees](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/game-compass-rtl.png)
+
+## The weapon wheel
+
+```kotlin
+var wheelOpen by remember { mutableStateOf(false) }
+
+RadialMenu(
+    open = wheelOpen,
+    items = weapons,
+    selected = equipped,
+    onSelect = { equipped = it },
+    centre = { Text(it?.name ?: "", style = "wheel.label") },
+) { weapon, highlighted ->
+    Image(weapon.icon, Modifier.size(if (highlighted) 44f else 36f))
+}
+```
+
+![a weapon wheel of five slices over a game, the medkit slice lit up in blue, the hub reading MEDKIT, one slice dimmed and marked EMPTY and one with a cooldown counting down over it](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/game-wheel-hud.png)
+
+The point of a wheel, and the reason it is not a ring of buttons: **nothing has to
+be reached**. The stick's *angle* picks a slice however far past the dead zone it
+is pushed, and the mouse picks the slice its *direction from the middle* points
+at, however far away the pointer is. Slamming the stick south-west and letting go
+is the fastest menu input there is, and the only one that works while the player
+is also driving.
+
+The picture above is a real push: the stick is a little over half way out and the
+medkit is chosen, because the medkit is the direction it is pointing in. Push it
+all the way and the same slice is chosen. A thumb only resting on the stick is
+inside the **dead zone**, and a wheel in that state has chosen nothing at all —
+which is what stops a resting thumb from equipping the wrong gun:
+
+![two wheels side by side, one with no slice lit and NOTHING in the middle, the other with the lance lit up in blue after a small push](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/game-wheel-deadzone.png)
+
+Both halves are two real pads in one window, pushed different amounts.
+
+The whole thing, as it happens: the bumper goes down, the thumb swings from the
+pulse round to the rifle, pushes all the way out into the rifle's ring of rounds,
+and lets go — and letting go is what equips the shell in the corner.
+
+![a wheel opening over a game, the highlight moving from one slice to the next as the stick sweeps round, a second ring of rounds opening outside the rifle, and the corner readout changing to HE when the button is let go](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/game-wheel-flick.gif)
+
+`open` is yours, never the wheel's. It never closes itself — it says what
+happened and your game decides. That is what makes hold-to-open work: the button
+being down *is* the state.
+
+```kotlin
+// Hold Q, flick, let go. The wheel is up exactly while the key is down, and the key is
+// heard wherever focus happens to be, because nobody clicks a wheel open first.
+val held = remember {
+    KeyHandler { event ->
+        if (event.key != Key.Q) false
+        else {
+            wheelOpen = event.type == KeyEventType.Down
+            true
+        }
+    }
+}
+Box(Modifier.fillMaxSize().onShortcutKey(held)) {
+    RadialMenu(open = wheelOpen, items = weapons, onSelect = { equipped = it }) { weapon, _ ->
+        Text(weapon.name)
+    }
+}
+```
+
+| | |
+|---|---|
+| `confirm = RadialConfirm.Release` | the weapon wheel: the slice being pointed at is taken when the wheel closes. The default |
+| `confirm = RadialConfirm.Press` | the emote wheel: the wheel stays up, and South, Enter, Space or a click takes the slice. East or Escape backs out |
+| `onCancel` | confirmed with the stick inside its dead zone or the pointer still on the hub, backed out of, or taken off the screen while still open |
+| `onOpenChange` | told when it comes up and goes away. Where you slow or stop the world |
+| `startAngleTurns` | where the first slice's middle sits, clockwise from straight up. Mirrored in a right-to-left language, so the first slice stays where the eye starts |
+| `children` | a category's contents: pointing at it opens a second ring, and pushing the stick to the edge chooses out of that one |
+| `deadZone`, `stick` | how far the stick must travel to count, and which stick aims it. The mouse's dead zone is the hub |
+
+Moving from one slice to the next ticks: `UiSounds.focusMove()` and a
+`Haptic.Tick`, the same pair a pad's focus move makes, and the new slice swells
+into place. Taking one is a `UiSounds.change()` and a `Haptic.LightTap`.
+
+**A slice is whatever you draw in it.** The wheel knows nothing about ammunition
+or cooldowns: the dim `EMPTY` slice and the one counting down in the first
+picture are `content` drawing them, a `RadialCooldown` and all. The wheel will
+still hand you an empty gun if the player picks it, so refuse it in `onSelect`.
+
+**Right to left.** The same push of the stick, in two languages. The slices run
+the other way round in Hebrew, so the first item stays where that reader's eye
+starts and the same flick lands on a different one:
+
+![two numbered wheels side by side, the English one running 1 to 5 clockwise and the Hebrew one running 1 to 5 anticlockwise, the same stick push lighting slice 2 on the left and slice 5 on the right](https://raw.githubusercontent.com/wildware-uk/composegl/master/docs/wiki/images/game-wheel-rtl.png)
+
+**Slowing the world.** The wheel runs on the interface clock, so it keeps
+animating while the game does not:
+
+```kotlin
+val clocks = LocalClocks.current
+RadialMenu(open = wheelOpen, onOpenChange = { clocks.setRunning(Clock.World, !it) }, …)
+```
+
+See [Animation](Animation.md#clocks) for what a clock is and why there are two.
+
+`onOpenChange(false)` also arrives when the wheel is taken **off the screen** while
+it is still open — a screen swapped, the whole widget switched off — so a world
+clock you stopped for it is always started again. Nothing can leave your game
+paused with no wheel on screen to close.
+
+Going away like that **cancels**: `onCancel` is called and nothing is equipped,
+even on a release wheel. A screen changing underneath a player is not the player
+letting go of the button, and a gun equipped that way is one they never chose and
+cannot undo. Only `open` actually going false takes the slice.
+
+The wheel is **modal** over the pointer, the stick and the pad's South and East
+while it is up, so a click or a pad press cannot reach a button behind it. On a
+release wheel South and East are swallowed and do nothing at all — the choice
+belongs to the button holding the wheel open.
+
+**Nested rings.** A category with two or three children gets a **wider** ring than
+its own slice, because three children inside a quarter turn are thirty degrees
+each and no stick can hit that. So the ring spills over its neighbours, and while
+the stick is out at it the ring belongs to the category that opened it: aiming at
+a child drawn past the parent's edge takes that child, not the slice underneath
+it. Sweeping right round, out of the ring altogether, moves to the next category.
+
+A ring never goes the whole way round, however many children a category has: it
+stops at seven eighths of a turn so that there is always an angle outside it to
+sweep back out through. Past eight children, put them on a second wheel rather
+than a ring.
 
 ## Particles
 
