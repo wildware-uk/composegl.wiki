@@ -287,7 +287,29 @@ The texture is redrawn only when the panel changed. A `WorldPanel` is a bare
 composition: provide the fonts and skin yourself. `target.slice` is KorGE's own
 texture slice, for drawing it with your own batch; `target.read(ctx)` reads the pixels
 back. What comes out is premultiplied, as KorGE expects. A world panel takes no input
-of its own: only your game knows where a click landed on it.
+of its own: only your game knows where a click landed on it. Like every KorGE
+framebuffer it has a depth and stencil buffer, cleared with the colour, so your own 3D
+drawing can go into it too — see [[Render targets]].
+
+---
+
+## A scene inside a panel
+
+The other way round: your KorGE drawing inside a panel of the interface, with
+`SceneView`. The block's `raw` hands over the frame's `RenderContext`, with the scene
+view's picture on top of its framebuffer stack, so KorGE's batch and a container's
+`render(ctx)` draw into the panel:
+
+```kotlin
+SceneView(scene, Modifier.size(200f, 200f).clip(8f)) {
+    clear(Colour.Black)
+    raw { ctx -> world.render(ctx as RenderContext) }
+}
+```
+
+KorGE remembers the GL state it last set. So round your block the frontend makes KorGE
+forget it, and KorGE sets everything it needs the next time it draws: your sprites and
+the interface after the scene draw as they would with no scene. See [[Scene view]].
 
 ---
 

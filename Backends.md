@@ -269,13 +269,13 @@ an iPhone: `UiKitSoftKeyboard`, `UiKitTextInput` and `UiKitHaptics`.
 ## Writing your own
 
 **The library draws; a backend is a thin wrapper.** `composegl-render` holds the one
-renderer: the canvas, the batch, the shape shader, layers, render targets, shader
+renderer: the canvas, the batch, the shape shader, layers, [[render targets|Render-targets]], shader
 effects, the glyph atlas, fallback fonts, emoji and draw-call tracing. On OpenGL a
 backend supplies four small things and nothing that draws:
 
 | piece | what it is | lwjgl3's | webgl's |
 |---|---|---|---|
-| a `Gl` binding | about seventy calls, each a one-liner onto your GL (`glDrawElements`, `glUniform4f`, …) | `LwjglGl.kt` | `WebGl.kt` |
+| a `Gl` binding | about seventy-five calls, each a one-liner onto your GL (`glDrawElements`, `glUniform4f`, `glRenderbufferStorage`, …) | `LwjglGl.kt` | `WebGl.kt` |
 | a `GlyphRasteriser` | one font at one size, one glyph at a time: metrics, advance, a coverage or colour bitmap | `StbRasteriser` in `StbFonts.kt` | `CanvasRasteriser` in `WebFonts.kt` |
 | a `TextureResolver` | your texture type as a GL name and texture coordinates | `GlTexture.Resolver` | `WebGlTexture.Resolver` |
 | the engine handoff | what `raw { }` hands a game, and `HostState.Leave` or `Restore` | `GlCanvas` | `WebGlCanvas` |
@@ -296,8 +296,18 @@ KorGE's pieces are `KorgeKmlGl.kt`, `KorgeRasteriser` in `KorgeFonts.kt`,
 `KorgeCanvas`. A render texture KorGE reads back top row first is drawn with
 `begin(viewport, target, clear, topRowFirst = true)`.
 
+A `SceneView` needs nothing more from most backends: `RenderCanvas.scene` renders into
+the device's own picture and hands over what `handOver` makes. An engine whose own
+drawing only lands in a framebuffer it made itself — KorGE's batch, for one — makes
+that framebuffer with depth, adopts it with `GlDeviceTarget.adopt(framebuffer, texture,
+width, height, depth = true)`, and passes it to the protected `renderScene(into, draw)`,
+which does the rest. `KorgeCanvas.scene` is the example.
+
 Pick `HostState.Leave` when your engine sets the GL state it needs before it draws;
-`Restore` when it caches GL state and believes the cache (KorGE, three.js). If your
+`Restore` when it caches GL state and believes the cache (KorGE, three.js). Inside a
+scene the picture's framebuffer, viewport and scissor are not the ones the engine
+remembers, so an engine you can tell to forget should be told to, round a scene's
+`raw` block. `KorgeCanvas` is the example. If your
 context can be lost (Android, the browser), call `canvas.contextLost()` when it is.
 
 Then implement `UiBackend` round them — `canvas`, `fonts`, `clipboard`,
